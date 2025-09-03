@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1756388863690,
+      "tag": "0000_chief_butterfly",
+      "breakpoints": true
+    }
+  ]
+}
