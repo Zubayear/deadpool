@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Search SSE Client</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+            margin: 24px;
+            background: #f7fafc;
+            color: #111827;
+        }
+
+        .card {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+            padding: 18px;
+            margin-bottom: 12px;
+        }
+
+        h1 {
+            margin: 0 0 12px 0;
+            font-size: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            font-weight: 600;
+        }
+
+        input[type="text"] {
+            padding: 8px 10px;
+            width: 320px;
+            border-radius: 8px;
+            border: 1px solid #e5e7eb;
+        }
+
+        button {
+            margin-left: 8px;
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: none;
+            cursor: pointer;
+        }
+
+        .btn-start {
+            background: #0ea5a4;
+            color: white;
+        }
+
+        .btn-stop {
+            background: #ef4444;
+            color: white;
+        }
+
+        pre {
+            background: #0f172a;
+            color: #e6eef8;
+            padding: 12px;
+            border-radius: 8px;
+            overflow: auto;
+            max-height: 300px;
+        }
+
+        .row {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+
+        .meta {
+            font-size: 13px;
+            color: #374151;
+            margin-bottom: 8px;
+        }
+
+        .chips {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .chip {
+            padding: 6px 10px;
+            background: #eef2ff;
+            border-radius: 999px;
+            font-size: 13px;
+        }
+
+        .list {
+            display: flex;
+            gap: 12px;
+        }
+
+        .col {
+            flex: 1;
+            min-width: 220px;
+        }
+
+        .small {
+            font-size: 13px;
+            color: #6b7280;
+        }
+
+        .log {
+            font-family: monospace;
+            font-size: 13px;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="card">
+        <h1>Search (SSE) Client</h1>
+        <div class="row">
+            <div>
+                <label for="baseUrl">Server base URL</label>
+                <input id="baseUrl" type="text" value="" placeholder="e.g. http://localhost:3000" />
+                <div class="small">Leave empty for same origin. Make sure server allows CORS if different origin.</div>
+            </div>
+            <div>
+                <label for="searchKey">Search Key</label>
+                <input id="searchKey" type="text" value="mySearch123" />
+            </div>
+            <div style="align-self:flex-end">
+                <button id="startBtn" class="btn-start">Start SSE</button>
+                <button id="stopBtn" class="btn-stop" disabled>Stop</button>
+            </div>
+        </div>
+
+        <div class="meta">
+            <span id="statusText">Idle</span> • <span id="connectedAt">—</span> • <span id="lastEvent">—</span>
+        </div>
+
+        <div class="list">
+            <div class="card col">
+                <h3>Events log</h3>
+                <div class="chips" id="chips"></div>
+                <pre id="events" class="log">No events yet.</pre>
+            </div>
+
+            <div class="card col">
+                <h3>Combined results</h3>
+                <div class="small">Latest internal & external aggregated view</div>
+                <pre id="combined" class="log">{}</pre>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (() => {
+            const startBtn = document.getElementById('startBtn');
+            const stopBtn = document.getElementById('stopBtn');
+            const eventsEl = document.getElementById('events');
+            const chipsEl = document.getElementById('chips');
+            const combinedEl = document.getElementById('combined');
+            const statusText = document.getElementById('statusText');
+            const connectedAt = document.getElementById('connectedAt');
+            const lastEvent = document.getElementById('lastEvent');
+            const baseUrlInput = document.getElementById('baseUrl');
+            const searchKeyInput = document.getElementById('searchKey');
+
+            let es = null;
+            let combinedState = { internal: [], external: [], status: 'idle' };
+
+            function appendLog(txt) {
+                const now = new Date().toISOString();
+                const previous = eventsEl.textContent.trim();
+                eventsEl.textContent = (previous && previous !== 'No events yet.' ? previous + "\n" : '') + `[${now}] ${txt}`;
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+            }
+
+            function setStatus(s) { statusText.textContent = s; }
+
+            function addChip(text) {
+                const el = document.createElement('div');
+                el.className = 'chip';
+                el.textContent = text;
+                chipsEl.appendChild(el);
+                setTimeout(() => { el.style.opacity = '0.6'; }, 2500);
+            }
+
+            function updateCombined(parsed) {
+                if (!parsed) return;
+
+                if (parsed.type === 'internal' && parsed.data) {
+                    combinedState.internal = parsed.data;
+                }
+                if (parsed.type === 'external' && parsed.data) {
+                    combinedState.external = parsed.data;
+                }
+                if (parsed.status) combinedState.status = parsed.status;
+
+                combinedEl.textContent = JSON.stringify(combinedState, null, 2);
+            }
+
+            function connect() {
+                const base = (baseUrlInput.value || '').replace(/\/$/, '');
+                const searchKey = searchKeyInput.value.trim();
+                if (!searchKey) { alert('Provide a searchKey'); return; }
+
+                const url = (base ? base : '') + `/search/stream/${encodeURIComponent(searchKey)}`;
+                appendLog(`Connecting to ${url}`);
+                setStatus('connecting');
+                es = new EventSource(url, { withCredentials: false });
+
+                es.onopen = () => {
+                    const t = new Date().toLocaleTimeString();
+                    connectedAt.textContent = t;
+                    setStatus('connected');
+                    appendLog('SSE connection opened');
+                    stopBtn.disabled = false;
+                    startBtn.disabled = true;
+                    addChip('connected');
+                };
+
+                es.onmessage = (ev) => {
+                    lastEvent.textContent = new Date().toLocaleTimeString();
+                    let parsed = null;
+                    try { parsed = JSON.parse(ev.data); } catch (err) {
+                        appendLog('Received non-JSON data: ' + ev.data); return;
+                    }
+
+                    appendLog('message: ' + JSON.stringify(parsed));
+                    updateCombined(parsed);
+
+                    if (parsed.type) addChip(parsed.type);
+                    if (parsed.status) addChip(parsed.status);
+
+                    // **Completion handling**
+                    if (parsed.status === 'completed' || parsed.final === true) {
+                        appendLog('Server indicated completed - closing client connection');
+                        es.close();
+                        es = null;
+                        setStatus('completed');
+                        stopBtn.disabled = true;
+                        startBtn.disabled = false;
+                        addChip('finished');
+                    }
+                };
+
+                es.onerror = () => {
+                    appendLog('SSE error or connection lost.');
+                    setStatus('disconnected');
+                };
+            }
+
+            startBtn.addEventListener('click', () => {
+                eventsEl.textContent = 'No events yet.';
+                chipsEl.innerHTML = '';
+                combinedState = { internal: [], external: [], status: 'idle' };
+                combinedEl.textContent = JSON.stringify(combinedState, null, 2);
+                connect();
+            });
+
+            stopBtn.addEventListener('click', () => {
+                if (es) {
+                    es.close();
+                    es = null;
+                    appendLog('Manually closed connection');
+                    setStatus('idle');
+                    stopBtn.disabled = true;
+                    startBtn.disabled = false;
+                    addChip('closed');
+                }
+            });
+        })();
+    </script>
+</body>
+
+</html>
