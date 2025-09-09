@@ -309,4 +309,24 @@ export class SearchService {
         this.searches2.set(searchKey, state)
     }
 
+    async performSearch(
+        searchKey: string,
+        onPartial: (data: any[]) => void
+    ): Promise<any[]> {
+        const internalResults = await this.fakeApiCall(`Internal:${searchKey}`);
+        onPartial(internalResults);
+
+        const externalResults = await this.fakeApiCall(`External:${searchKey}`);
+        onPartial(externalResults);
+
+        return [...internalResults, ...externalResults];
+    }
+
+    private async fakeApiCall(prefix: string): Promise<any[]> {
+        await new Promise((resolve) => setTimeout(resolve, 1000)); // simulate latency
+        return [
+            { id: Math.floor(Math.random() * 1000), source: prefix, time: new Date().toISOString() },
+        ];
+    }
+
 }
